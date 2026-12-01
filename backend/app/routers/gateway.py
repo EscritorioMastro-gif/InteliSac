@@ -49,6 +49,7 @@ def _apply_status(service: Service, ev: dict) -> None:
         "status": status,
         "qrCode": ev.get("qr") if status == "qr" else None,
         "reason": ev.get("reason"),
+        "detail": str(ev.get("detail"))[:200] if ev.get("detail") else None,  # ex.: "código 405 · versão …"
         "me": ev.get("me"),
         "statusAt": iso(now()),
     }

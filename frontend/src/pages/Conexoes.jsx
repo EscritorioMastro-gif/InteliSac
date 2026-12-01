@@ -180,6 +180,7 @@ export default function Conexoes() {
           ) : svcQr.data?.status === "disconnected" ? (
             <div>
               <p>{MOTIVO[svcQr.data?.reason] || "Desconectado."}</p>
+              {svcQr.data?.detail && <p className="muted small">Detalhe técnico: {svcQr.data.detail}</p>}
               <div className="modal-actions">
                 <button onClick={() => setQrDe(null)}>Fechar</button>
                 <button className="primary" onClick={() => conectar(svcQr)}><Icon name="whatsapp" size={16} />Gerar novo QR code</button>

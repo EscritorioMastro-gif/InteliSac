@@ -22,7 +22,6 @@ const {
   Browsers,
   DisconnectReason,
   downloadMediaMessage,
-  fetchLatestBaileysVersion,
   fetchLatestWaWebVersion,
   generateMessageIDV2,
   getContentType,
@@ -107,13 +106,14 @@ async function flush() {
 const sessions = new Map();
 const sessionDir = (id) => path.join(SESSIONS_DIR, id);
 
-function setStatus(s, status, { qr = null, reason = null, me = s.me } = {}) {
-  Object.assign(s, { status, qr, reason, me });
-  postEvent({ type: "status", serviceId: s.id, status, qr, reason, me });
+// detail: explicação curta para quem olha a tela (ex.: código da recusa e versão anunciada)
+function setStatus(s, status, { qr = null, reason = null, detail = null, me = s.me } = {}) {
+  Object.assign(s, { status, qr, reason, detail, me });
+  postEvent({ type: "status", serviceId: s.id, status, qr, reason, detail, me });
 }
 
 function publicState(s) {
-  return { serviceId: s.id, status: s.status, reason: s.reason, me: s.me, hasQr: !!s.qr };
+  return { serviceId: s.id, status: s.status, reason: s.reason, detail: s.detail ?? null, me: s.me, hasQr: !!s.qr, version: s.versao ?? null };
 }
 
 async function startSession(id) {
@@ -131,28 +131,44 @@ async function startSession(id) {
 }
 
 // Versão do WhatsApp Web que o InteliSac anuncia ao conectar. Com versão velha o WhatsApp recusa
-// a conexão (código 405) ANTES de mandar o QR. A fonte certa é o próprio web.whatsapp.com: o
-// número publicado no GitHub do Baileys às vezes fica meses atrasado. Guardada por 6 h.
-let versaoWa = null; // { version, em }
+// a conexão (código 405) ANTES de mandar o QR. O gateway usa a MAIS NOVA entre:
+//  - a lida do próprio web.whatsapp.com (consultada a cada 6 h; se falhar, de novo em 10 min);
+//  - WA_VERSION do Environment (ex.: 2.3000.1056670190), para subir a versão sem publicar código;
+//  - VERSAO_TESTADA, a última aceita pelo WhatsApp num teste (piso: nunca anuncia uma mais velha).
+// A do GitHub do Baileys não entra: fica meses atrasada (era ela que causava o 405).
+const VERSAO_TESTADA = [2, 3000, 1056670190]; // aceita em 01/12/2026
+
+function versaoDoTexto(t) {
+  const p = String(t || "").trim().split(".").map(Number);
+  return p.length === 3 && p.every((n) => Number.isInteger(n) && n >= 0) ? p : null;
+}
+const compararVersao = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+
+let versaoDoSite = null; // lida do web.whatsapp.com
+let consultadaEm = 0;
+let consultaDeuCerto = false;
+let versaoNoLog = null;
 
 async function versaoDoWhatsApp() {
-  if (versaoWa && Date.now() - versaoWa.em < 6 * 3600_000) return versaoWa.version;
-  try {
-    const r = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(10000) });
-    if (r?.isLatest && Array.isArray(r.version)) {
-      if (versaoWa?.version.join(".") !== r.version.join(".")) log(`versão do WhatsApp Web: ${r.version.join(".")}`);
-      versaoWa = { version: r.version, em: Date.now() };
-      return r.version;
-    }
-  } catch {
-    /* segue para as outras fontes */
+  const prazo = consultaDeuCerto ? 6 * 3600_000 : 10 * 60_000;
+  if (Date.now() - consultadaEm > prazo) {
+    consultadaEm = Date.now();
+    const r = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(10000) }).catch((e) => ({ error: e }));
+    consultaDeuCerto = !!(r?.isLatest && Array.isArray(r.version));
+    if (consultaDeuCerto) versaoDoSite = r.version;
+    else log(`não consegui ler a versão em web.whatsapp.com: ${r?.error?.message || "resposta sem client_revision"}`);
   }
-  if (versaoWa) return versaoWa.version; // a última lida do WhatsApp Web
-  try {
-    return (await fetchLatestBaileysVersion()).version;
-  } catch {
-    return undefined; // sem internet para consultar: usa a embutida na biblioteca
-  }
+  const candidatas = [
+    { fonte: "web.whatsapp.com", version: versaoDoSite },
+    { fonte: "WA_VERSION", version: versaoDoTexto(process.env.WA_VERSION) },
+    { fonte: "testada", version: VERSAO_TESTADA },
+  ].filter((c) => c.version);
+  candidatas.sort((a, b) => compararVersao(b.version, a.version)); // empate: vale a de cima
+  const { fonte, version } = candidatas[0];
+  const texto = `${version.join(".")} (${fonte})`;
+  if (texto !== versaoNoLog) log(`versão do WhatsApp anunciada: ${texto}`);
+  versaoNoLog = texto;
+  return { version, texto };
 }
 
 // Conexão nova (sem QR lido) que o WhatsApp recusa este tanto de vezes seguidas, sem nunca
@@ -162,10 +178,11 @@ const MAX_FALHAS_SEM_QR = 4;
 async function connect(s) {
   await mkdir(sessionDir(s.id), { recursive: true });
   const { state, saveCreds } = await useMultiFileAuthState(sessionDir(s.id));
-  const version = await versaoDoWhatsApp();
+  const { version, texto } = await versaoDoWhatsApp();
+  s.versao = texto;
   setStatus(s, "connecting");
   const sock = makeWASocket({
-    ...(version ? { version } : {}),
+    version,
     auth: state,
     logger,
     browser: Browsers?.windows ? Browsers.windows("InteliSac") : ["InteliSac", "Chrome", "1.0"],
@@ -247,13 +264,14 @@ async function onConnectionUpdate(s, sock, { connection, lastDisconnect, qr }) {
       return;
     }
     // 405 = o WhatsApp recusou a versão: na próxima tentativa, consulta a versão de novo
-    if (code === 405 && versaoWa) versaoWa.em = 0;
+    if (code === 405) consultadaEm = 0;
     s.retries += 1;
     const pareado = !!sock.authState?.creds?.me?.id;
     if (!pareado && !s.connectedAt && s.qrCount === 0 && s.retries >= MAX_FALHAS_SEM_QR) {
       await rm(sessionDir(s.id), { recursive: true, force: true }); // nunca pareou: nada a guardar
-      setStatus(s, "disconnected", { reason: "wa_recusou", me: null });
-      log(`[${s.id}] o WhatsApp recusou a conexão ${s.retries} vezes sem mandar o QR (código ${code ?? "?"}); desisti`);
+      const detail = `código ${code ?? "?"} · versão ${s.versao}`;
+      setStatus(s, "disconnected", { reason: "wa_recusou", detail, me: null });
+      log(`[${s.id}] o WhatsApp recusou a conexão ${s.retries} vezes sem mandar o QR (${detail}); desisti`);
       return;
     }
     const wait = code === DisconnectReason.restartRequired ? 0 : Math.min(30000, 2000 * s.retries);

@@ -38,6 +38,22 @@ def test_status_qr_e_conectado(client, auth, service):
     assert s["isConnected"] is True and s["data"]["qrCode"] is None and s["data"]["me"]["number"] == "5511900000000"
 
 
+def test_whatsapp_recusou_guarda_detalhe(client, auth, service):
+    """O gateway desistiu (WhatsApp recusou sem mandar QR): a tela mostra o motivo e o detalhe técnico."""
+    ev = {"type": "status", "serviceId": service["id"], "status": "disconnected", "reason": "wa_recusou",
+          "detail": "código 405 · versão 2.3000.1 (testada)", "me": None}
+    assert _event(client, ev).status_code == 200
+    s = client.get(f"{API}/services/{service['id']}", headers=auth).json()
+    assert s["data"]["reason"] == "wa_recusou" and s["data"]["detail"].startswith("código 405")
+    assert s["isConnected"] is False
+
+    # volta a conectar: o detalhe antigo some
+    me = {"jid": "5511900000000:12@s.whatsapp.net", "number": "5511900000000", "name": "Mastro"}
+    _event(client, {"type": "status", "serviceId": service["id"], "status": "connected", "me": me})
+    s = client.get(f"{API}/services/{service['id']}", headers=auth).json()
+    assert s["isConnected"] is True and s["data"]["detail"] is None
+
+
 def test_mensagem_recebida_lid_dedupe_e_celular(client, auth, service):
     msg = {
         "id": "WAMSG001",
