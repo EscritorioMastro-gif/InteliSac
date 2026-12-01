@@ -23,6 +23,7 @@ const {
   DisconnectReason,
   downloadMediaMessage,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   generateMessageIDV2,
   getContentType,
   normalizeMessageContent,
@@ -124,19 +125,44 @@ async function startSession(id) {
   }
   s.stopped = false;
   s.qrCount = 0;
+  s.retries = 0;
   await connect(s);
   return s;
 }
 
+// Versão do WhatsApp Web que o InteliSac anuncia ao conectar. Com versão velha o WhatsApp recusa
+// a conexão (código 405) ANTES de mandar o QR. A fonte certa é o próprio web.whatsapp.com: o
+// número publicado no GitHub do Baileys às vezes fica meses atrasado. Guardada por 6 h.
+let versaoWa = null; // { version, em }
+
+async function versaoDoWhatsApp() {
+  if (versaoWa && Date.now() - versaoWa.em < 6 * 3600_000) return versaoWa.version;
+  try {
+    const r = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(10000) });
+    if (r?.isLatest && Array.isArray(r.version)) {
+      if (versaoWa?.version.join(".") !== r.version.join(".")) log(`versão do WhatsApp Web: ${r.version.join(".")}`);
+      versaoWa = { version: r.version, em: Date.now() };
+      return r.version;
+    }
+  } catch {
+    /* segue para as outras fontes */
+  }
+  if (versaoWa) return versaoWa.version; // a última lida do WhatsApp Web
+  try {
+    return (await fetchLatestBaileysVersion()).version;
+  } catch {
+    return undefined; // sem internet para consultar: usa a embutida na biblioteca
+  }
+}
+
+// Conexão nova (sem QR lido) que o WhatsApp recusa este tanto de vezes seguidas, sem nunca
+// mandar o QR: para de tentar e avisa a tela (antes ficava "Gerando o QR code…" para sempre).
+const MAX_FALHAS_SEM_QR = 4;
+
 async function connect(s) {
   await mkdir(sessionDir(s.id), { recursive: true });
   const { state, saveCreds } = await useMultiFileAuthState(sessionDir(s.id));
-  let version;
-  try {
-    ({ version } = await fetchLatestBaileysVersion());
-  } catch {
-    /* sem internet para consultar a versão: usa a embutida na biblioteca */
-  }
+  const version = await versaoDoWhatsApp();
   setStatus(s, "connecting");
   const sock = makeWASocket({
     ...(version ? { version } : {}),
@@ -220,7 +246,16 @@ async function onConnectionUpdate(s, sock, { connection, lastDisconnect, qr }) {
       log(`[${s.id}] QR code expirou sem leitura`);
       return;
     }
+    // 405 = o WhatsApp recusou a versão: na próxima tentativa, consulta a versão de novo
+    if (code === 405 && versaoWa) versaoWa.em = 0;
     s.retries += 1;
+    const pareado = !!sock.authState?.creds?.me?.id;
+    if (!pareado && !s.connectedAt && s.qrCount === 0 && s.retries >= MAX_FALHAS_SEM_QR) {
+      await rm(sessionDir(s.id), { recursive: true, force: true }); // nunca pareou: nada a guardar
+      setStatus(s, "disconnected", { reason: "wa_recusou", me: null });
+      log(`[${s.id}] o WhatsApp recusou a conexão ${s.retries} vezes sem mandar o QR (código ${code ?? "?"}); desisti`);
+      return;
+    }
     const wait = code === DisconnectReason.restartRequired ? 0 : Math.min(30000, 2000 * s.retries);
     setStatus(s, "connecting", { reason: `reconectando (código ${code ?? "?"})` });
     log(`[${s.id}] conexão caiu (código ${code}); reconectando em ${wait / 1000}s`);

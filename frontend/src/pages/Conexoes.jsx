@@ -28,6 +28,7 @@ const STATUS = {
 const MOTIVO = {
   qr_timeout: "O QR code expirou sem ser lido.",
   logged_out: "O aparelho foi desconectado (pelo sistema ou pelo celular).",
+  wa_recusou: "O WhatsApp recusou a conexão antes de mandar o QR code. Tente gerar de novo em alguns minutos.",
 };
 
 function statusDe(s) {
@@ -185,7 +186,10 @@ export default function Conexoes() {
               </div>
             </div>
           ) : (
-            <div className="qr-wait"><span className="spinner" aria-hidden="true" />Gerando o QR code…</div>
+            <div className="qr-wait">
+              <span className="spinner" aria-hidden="true" />
+              {svcQr.data?.reason ? "O WhatsApp não respondeu; tentando de novo…" : "Gerando o QR code…"}
+            </div>
           )}
         </Modal>
       )}
