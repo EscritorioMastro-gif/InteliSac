@@ -20,6 +20,9 @@ export default function Modal({ titulo, subtitulo, icone, tom, onClose, children
     const onKey = (e) => {
       if (pilha[pilha.length - 1] !== eu) return;
       if (e.key === "Escape") {
+        // O Esc que fecha a janela para aqui e não chega na tela de trás (ex.: fechar uma janela
+        // no modo de seleção de mensagens não desmarca as mensagens).
+        e.stopPropagation();
         closeRef.current();
         return;
       }
@@ -29,9 +32,11 @@ export default function Modal({ titulo, subtitulo, icone, tom, onClose, children
         if (!lista.length) return;
         const primeiro = lista[0];
         const ultimo = lista[lista.length - 1];
-        if (!ref.current.contains(document.activeElement)) {
+        // Foco fora da janela ou na própria caixa (ela abre focada quando não tem campo): Tab vai
+        // para o primeiro botão e Shift+Tab para o último (antes, Shift+Tab ia para a tela de trás).
+        if (!ref.current.contains(document.activeElement) || document.activeElement === ref.current) {
           e.preventDefault();
-          primeiro.focus();
+          (e.shiftKey ? ultimo : primeiro).focus();
         } else if (e.shiftKey && document.activeElement === primeiro) {
           e.preventDefault();
           ultimo.focus();
@@ -56,8 +61,10 @@ export default function Modal({ titulo, subtitulo, icone, tom, onClose, children
     };
   }, []);
 
+  // Clicar no fundo fecha. O 2º toque de um clique duplo não conta: o 1º é que abriu a janela
+  // (ex.: clique duplo na foto do cliente abria e já fechava a foto ampliada).
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
+    <div className="modal-backdrop" onMouseDown={(e) => e.detail < 2 && onClose(e)}>
       <div
         className={`modal ${tom ? `modal-${tom}` : ""}`}
         ref={ref}

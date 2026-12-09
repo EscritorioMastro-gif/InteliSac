@@ -6,6 +6,7 @@ import { useMe } from "../App";
 import Modal from "../components/Modal";
 import Icon from "../components/Icon";
 import Avatar from "../components/Avatar";
+import FotoAmpliada from "../components/FotoAmpliada";
 import Tiques from "../components/Tiques";
 import Midia, { MAX_ARQUIVO, MAX_ARQUIVO_MB, fmtBytes } from "../components/Midia";
 import ContadorEspera, { esperaDesde } from "../components/ContadorEspera";
@@ -263,6 +264,7 @@ export default function Atendimento() {
     setRespondendo(null);
     setEditando(null);
     setSelecionadas(null);
+    setModal(null); // a janela aberta (foto, tags, transferir...) era da conversa anterior
     setCorrecao(null);
     setEmojiAberto(false);
     setNovasAbaixo(0);
@@ -1077,7 +1079,7 @@ export default function Atendimento() {
             <header className="chat-head">
               <div className="who">
                 <button className="icon-btn back-btn" onClick={() => selecionar(null)} aria-label="Voltar para a lista"><Icon name="arrowLeft" /></button>
-                <Avatar nome={contato.internalName || contato.name} size={42} url={contato.avatarUrl} grupo={contato.isGroup} />
+                <Avatar nome={contato.internalName || contato.name} size={42} url={contato.avatarUrl} grupo={contato.isGroup} onAmpliar={() => setModal("foto")} />
                 <div className="who-text">
                   <div className="who-line">
                     <strong className="ellipsis">{contato.internalName || contato.name}</strong>
@@ -1497,6 +1499,7 @@ export default function Atendimento() {
       {modal === "tags" && contato && (
         <TagsModal tags={tags} atuais={contato.tagIds || []} nome={nomeContato} onClose={() => setModal(null)} onOk={salvarTags} />
       )}
+      {modal === "foto" && contato && <FotoAmpliada contato={contato} onClose={() => setModal(null)} />}
       {modal === "encaminhar" && selecionadas && (
         <EncaminharModal quantidade={selecionadas.size} onClose={() => setModal(null)} onOk={encaminhar} />
       )}

@@ -4,6 +4,7 @@ import { api } from "../api";
 import Modal from "../components/Modal";
 import Icon from "../components/Icon";
 import Avatar from "../components/Avatar";
+import FotoAmpliada from "../components/FotoAmpliada";
 import PageHead from "../components/PageHead";
 import { useToast } from "../components/Toast";
 import { corDoTexto, fmtNumero } from "../formato";
@@ -17,6 +18,7 @@ export default function Contatos() {
   const [services, setServices] = useState([]);
   const [tags, setTags] = useState([]);
   const [editando, setEditando] = useState(null);
+  const [fotoDe, setFotoDe] = useState(null); // contato com a foto aberta em tamanho maior
   const [erro, setErro] = useState("");
   const navigate = useNavigate();
 
@@ -84,7 +86,7 @@ export default function Contatos() {
               <tr key={c.id}>
                 <td>
                   <span className="row gap">
-                    <Avatar nome={c.internalName || c.name} size={32} url={c.avatarUrl} grupo={c.isGroup} />
+                    <Avatar nome={c.internalName || c.name} size={32} url={c.avatarUrl} grupo={c.isGroup} onAmpliar={() => setFotoDe(c)} />
                     <span style={{ minWidth: 0 }}>
                       <strong>{c.internalName || c.name}</strong>
                       {c.internalName && c.name && c.internalName !== c.name && <div className="muted small">{c.name}</div>}
@@ -124,6 +126,7 @@ export default function Contatos() {
           }}
         />
       )}
+      {fotoDe && <FotoAmpliada contato={fotoDe} onClose={() => setFotoDe(null)} />}
     </div>
   );
 }
